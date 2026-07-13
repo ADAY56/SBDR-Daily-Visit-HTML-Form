@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agent Visit Report</title>
+
+<!--
+  jsPDF is loaded from a CDN and used only for the "Save as PDF" button.
+  If offline, that single button degrades gracefully (falls back to the
+  browser print dialog). Everything else works with zero dependencies.
+-->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+
+<style>
+  /* ---------- Design tokens ---------- */
+  :root {
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --border: #d3d7dd;
+    --text: #1f2328;
+    --muted: #5c636b;
+    --accent: #2563eb;
+    --accent-weak: #dbeafe;
+    --error: #d92d20;
+    --radius: 8px;
+    --gap: 16px;
+    --maxw: 820px;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 20px 14px 60px; }
+
+  header.report-head {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  header.report-head h1 { margin: 0 0 4px; font-size: 1.5rem; letter-spacing: .5px; }
+  header.report-head p { margin: 0; color: var(--muted); font-size: .9rem; }
+
+  fieldset {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin: 0 0 var(--gap);
+    padding: 18px 16px 20px;
+  }
+  legend {
+    font-weight: 700;
+    font-size: 1.05rem;
+    padding: 0 8px;
+    color: var(--accent);
+  }
+
+  label { display: block; font-weight: 600; margin-bottom: 6px; font-size: .92rem; }
+  .hint { font-weight: 400; color: var(--muted); font-size: .82rem; }
+
+  input[type="text"],
+  input[type="date"],
+  input[type="time"],
+  input[type="email"],
+  textarea,
+  select {
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 1rem;               /* 16px — prevents iOS zoom on focus */
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #fff;
+    color: var(--text);
+    font-family: inherit;
+  }
+  textarea { min-height: 90px; resize: vertical; }
+
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  button:focus-visible,
+  input[type="radio"]:focus-visible,
+  input[type="checkbox"]:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Responsive two/three-column grid for compact field rows */
+  .grid { display: grid; gap: var(--gap); }
+  .grid.two  { grid-template-columns: 1fr 1fr; }
+  .grid.three{ grid-template-columns: 1fr 1fr 1fr; }
+  .field { margin-bottom: var(--gap); }
+  .field:last-child { margin-bottom: 0; }
+  @media (max-width: 620px) {
+    .grid.two, .grid.three { grid-template-columns: 1fr; }
+  }
+
+  /* Radio / checkbox option groups */
+  .options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 4px; }
+  .options.stacked { flex-direction: column; gap: 10px; }
+  .options label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 400;
+    margin: 0;
+    cursor: pointer;
+    min-height: 40px;             /* comfortable mobile tap target */
+  }
+  .options input[type="radio"],
+  .options input[type="checkbox"] {
+    width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex: none;
+  }
+
+  /* Checklist tables (Terminal Status, Venue Presentation) */
+  .checklist { display: grid; gap: 10px; }
+  .checklist-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    align-items: start;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #fbfbfc;
+  }
+  .checklist-row .item-text { font-weight: 600; font-size: .92rem; align-self: center; }
+  .checklist-row .yn { display: flex; gap: 14px; align-self: center; }
+  .checklist-row .comment { grid-column: 1 / -1; }
+  .checklist-row .comment input { margin-top: 4px; }
+
+  /* Action plan repeatable rows */
+  .action-row {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 620px) { .action-row { grid-template-columns: 1fr; } }
+  .action-row .sublabel { font-size: .75rem; color: var(--muted); margin-bottom: 3px; display: block; }
+
+  /* Conditional comment reveal */
+  .conditional[hidden] { display: none; }
+
+  /* Inline validation errors */
+  .error-msg {
+    color: var(--error);
+    font-size: .82rem;
+    margin-top: 4px;
+    min-height: 1em;
+  }
+  [aria-invalid="true"] { border-color: var(--error); }
+
+  /* Sticky action bar */
+  .actions {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 14px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 -2px 10px rgba(0,0,0,.05);
+    margin-top: 8px;
+  }
+  button {
+    flex: 1 1 auto;
+    min-width: 130px;
+    min-height: 48px;
+    padding: 12px 16px;
+    font-size: 1rem;
+    font-weight: 600;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    background: #fff;
+    color: var(--text);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ghost   { background: #fff; }
+  button:hover   { filter: brightness(.97); }
+
+  .status-banner {
+    padding: 12px;
+    border-radius: var(--radius);
+    margin-bottom: var(--gap);
+    font-weight: 600;
+    display: none;
+  }
+  .status-banner.show { display: block; }
+  .status-banner.ok   { background: #e6f6ec; color: #1a7a3d; border: 1px solid #a6e0ba; }
+  .status-banner.warn { background: #fdecea; color: var(--error); border: 1px solid #f5b7b1; }
+
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+</style>
+</head>
+
+<body>
+<div class="wrap">
+  <header class="report-head">
+    <h1>Agent Visit Report</h1>
+    <p>Complete during or immediately after each agent visit.</p>
+  </header>
+
+  <!-- Live region announces submit / validation outcomes to screen readers -->
+  <div id="statusBanner" class="status-banner" role="status" aria-live="polite"></div>
+
+  <!--
+    method/action are provided so the form can POST to a real backend if you
+    add one (see the JS handler + backend notes). JS intercepts submit by
+    default and handles everything client-side for mobile use.
+  -->
+  <form id="visitForm" method="post" action="/api/visit-report" novalidate>
+
+    <!-- ============ HEADER FIELDS ============ -->
+    <fieldset>
+      <legend>Visit Details</legend>
+
+      <div class="grid two">
+        <div class="field">
+          <label for="date">Date <span aria-hidden="true">*</span></label>
+          <input type="date" id="date" name="date" required />
+          <div class="error-msg" id="date-err" aria-live="polite"></div>
+        </div>
+        <div class="field">
+          <label for="salesExec">Sales Executive <span aria-hidden="true">*</span></label>
+          <input type="text" id="salesExec" name="salesExec" required
+                 placeholder="Full name" autocomplete="name" />
+          <div class="error-msg" id="salesExec-err" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="agentName">Agent Name <span aria-hidden="true">*</span></label>
+        <input type="text" id="agentName" name="agentName" required placeholder="Agent / business name" />
+        <div class="error-msg" id="agentName-err" aria-live="polite"></div>
+      </div>
+
+      <div class="field">
+        <label for="location">Location <span aria-hidden="true">*</span></label>
+        <input type="text" id="location" name="location" required placeholder="Venue address / area" />
+        <div class="error-msg" id="location-err" aria-live="polite"></div>
+      </div>
+
+      <div class="grid two">
+        <div class="field">
+          <label for="timeIn">Time In</label>
+          <input type="time" id="timeIn" name="timeIn" />
+        </div>
+        <div class="field">
+          <label for="timeOut">Time Out</label>
+          <input type="time" id="timeOut" name="timeOut" />
+          <div class="error-msg" id="timeOut-err" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <fieldset>
+        <legend>Overall Status <span aria-hidden="true">*</span></legend>
+        <div class="options" role="radiogroup" aria-label="Overall status">
+          <label><input type="radio" name="overallStatus" value="Excellent" required /> 🟢 Excellent</label>
+          <label><input type="radio" name="overallStatus" value="Good" /> 🟡 Good</label>
+          <label><input type="radio" name="overallStatus" value="Needs Attention" /> 🟠 Needs Attention</label>
+          <label><input type="radio" name="overallStatus" value="Immediate Action" /> 🔴 Immediate Action</label>
+        </div>
+        <div class="error-msg" id="overallStatus-err" aria-live="polite"></div>
+      </fieldset>
+    </fieldset>
+
+    <!-- ============ 1. BUSINESS CHECK-IN ============ -->
+    <fieldset>
+      <legend>1. Business Check-In</legend>
+
+      <div class="field">
+        <label id="biz-lbl">How has business been since the last visit?</label>
+        <div class="options" role="radiogroup" aria-labelledby="biz-lbl">
+          <label><input type="radio" name="businessTrend" value="Better" /> Better</label>
+          <label><input type="radio" name="businessTrend" value="About the Same" /> About the Same</label>
+          <label><input type="radio" name="businessTrend" value="Slower" /> Slower</label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label id="concern-lbl">Has the agent raised any concerns?</label>
+        <div class="options" role="radiogroup" aria-labelledby="concern-lbl">
+          <label><input type="radio" name="agentConcerns" value="No" data-reveal="agentConcernsComment" /> No</label>
+          <label><input type="radio" name="agentConcerns" value="Yes" data-reveal="agentConcernsComment" data-reveal-on="Yes" /> Yes</label>
+        </div>
+        <div class="conditional" id="agentConcernsComment" hidden>
+          <label for="agentConcernsText" class="hint">Comments</label>
+          <textarea id="agentConcernsText" name="agentConcernsComment" placeholder="Describe the concern"></textarea>
+        </div>
+      </div>
+
+      <div class="field">
+        <label id="feedback-lbl">Have customers provided any feedback or requests?</label>
+        <div class="options" role="radiogroup" aria-labelledby="feedback-lbl">
+          <label><input type="radio" name="customerFeedback" value="No" data-reveal="customerFeedbackComment" /> No</label>
+          <label><input type="radio" name="customerFeedback" value="Yes" data-reveal="customerFeedbackComment" data-reveal-on="Yes" /> Yes</label>
+        </div>
+        <div class="conditional" id="customerFeedbackComment" hidden>
+          <label for="customerFeedbackText" class="hint">Comments</label>
+          <textarea id="customerFeedbackText" name="customerFeedbackComment" placeholder="Feedback / requests"></textarea>
+        </div>
+      </div>
+    </fieldset>
+
+    <!-- ============ 2. TERMINAL STATUS ============ -->
+    <fieldset>
+      <legend>2. Terminal Status</legend>
+      <div class="checklist" id="terminalChecklist"></div>
+    </fieldset>
+
+    <!-- ============ 3. VENUE PRESENTATION ============ -->
+    <fieldset>
+      <legend>3. Venue Presentation</legend>
+      <div class="checklist" id="venueChecklist"></div>
+    </fieldset>
+
+    <!-- ============ 4. OPERATIONS ============ -->
+    <fieldset>
+      <legend>4. Operations</legend>
+
+      <div class="field">
+        <label id="tech-lbl">Have any technical issues occurred this week?</label>
+        <div class="options" role="radiogroup" aria-labelledby="tech-lbl">
+          <label><input type="radio" name="techIssues" value="No" data-reveal="techIssuesComment" /> No</label>
+          <label><input type="radio" name="techIssues" value="Yes" data-reveal="techIssuesComment" data-reveal-on="Yes" /> Yes</label>
+        </div>
+        <div class="conditional" id="techIssuesComment" hidden>
+          <label for="techIssuesText" class="hint">If yes, describe</label>
+          <textarea id="techIssuesText" name="techIssuesComment" placeholder="Describe the technical issue"></textarea>
+        </div>
+      </div>
+
+      <div class="field">
+        <label id="resolved-lbl">Have all previously reported issues been resolved?</label>
+        <div class="options" role="radiogroup" aria-labelledby="resolved-lbl">
+          <label><input type="radio" name="issuesResolved" value="Yes" data-reveal="issuesResolvedComment" /> Yes</label>
+          <label><input type="radio" name="issuesResolved" value="No" data-reveal="issuesResolvedComment" data-reveal-on="No" /> No</label>
+        </div>
+        <div class="conditional" id="issuesResolvedComment" hidden>
+          <label for="issuesResolvedText" class="hint">If no, specify outstanding issues</label>
+          <textarea id="issuesResolvedText" name="issuesResolvedComment" placeholder="Outstanding issues"></textarea>
+        </div>
+      </div>
+
+      <div class="field">
+        <label id="payout-lbl">Any challenges with player registrations, digital wallet top-ups, withdrawals or payouts?</label>
+        <div class="options" role="radiogroup" aria-labelledby="payout-lbl">
+          <label><input type="radio" name="payoutChallenges" value="No" data-reveal="payoutChallengesComment" /> No</label>
+          <label><input type="radio" name="payoutChallenges" value="Yes" data-reveal="payoutChallengesComment" data-reveal-on="Yes" /> Yes</label>
+        </div>
+        <div class="conditional" id="payoutChallengesComment" hidden>
+          <label for="payoutChallengesText" class="hint">Comments</label>
+          <textarea id="payoutChallengesText" name="payoutChallengesComment" placeholder="Describe the challenge"></textarea>
+        </div>
+      </div>
+    </fieldset>
+
+    <!-- ============ 5. BUSINESS OPPORTUNITIES ============ -->
+    <fieldset>
+      <legend>5. Business Opportunities</legend>
+      <label id="opps-lbl">Have customers requested any of the following this week?
+        <span class="hint">(Tick all that apply.)</span></label>
+      <div class="options stacked" role="group" aria-labelledby="opps-lbl">
+        <label><input type="checkbox" name="opportunities" value="New Games" /> New Games</label>
+        <label><input type="checkbox" name="opportunities" value="Promotions" /> Promotions</label>
+        <label><input type="checkbox" name="opportunities" value="Additional Terminals" /> Additional Terminals</label>
+        <label><input type="checkbox" name="opportunities" value="Tournaments/Competitions" /> Tournaments / Competitions</label>
+        <label><input type="checkbox" name="opportunities" value="Player Activation Event" /> Player Activation Event</label>
+        <label><input type="checkbox" name="opportunities" value="Staff Training" /> Staff Training</label>
+        <label><input type="checkbox" name="opportunities" value="Marketing Support" /> Marketing Support</label>
+        <label><input type="checkbox" name="opportunities" value="Extended Operating Hours" /> Extended Operating Hours</label>
+        <label><input type="checkbox" name="opportunities" value="Other" id="oppOther" /> Other</label>
+      </div>
+      <div class="conditional" id="oppOtherWrap" hidden style="margin-top:8px;">
+        <label for="oppOtherText" class="hint">Please specify</label>
+        <input type="text" id="oppOtherText" name="opportunitiesOther" placeholder="Other request" />
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label for="oppComments" class="hint">Comments</label>
+        <textarea id="oppComments" name="opportunitiesComment" placeholder="Additional detail"></textarea>
+      </div>
+    </fieldset>
+
+    <!-- ============ 6. VISIT NOTES ============ -->
+    <fieldset>
+      <legend>6. Agent Update / Visit Notes</legend>
+      <label for="visitNotes">Summary of discussions, feedback, observations, resolutions,
+        challenges, opportunities or follow-up required.</label>
+      <textarea id="visitNotes" name="visitNotes" style="min-height:140px;"
+                placeholder="Enter visit notes"></textarea>
+    </fieldset>
+
+    <!-- ============ 7. ACTION PLAN ============ -->
+    <fieldset>
+      <legend>7. Action Plan</legend>
+      <div id="actionRows"></div>
+      <button type="button" id="addActionRow" class="ghost" style="flex:0 0 auto; min-width:auto;">
+        + Add action
+      </button>
+    </fieldset>
+
+    <!-- ============ SIGN-OFF ============ -->
+    <fieldset>
+      <legend>Sign-Off</legend>
+      <div class="grid two">
+        <div class="field">
+          <label for="signature">Sales Executive Signature <span aria-hidden="true">*</span></label>
+          <input type="text" id="signature" name="signature" required
+                 placeholder="Type full name to sign" />
+          <div class="error-msg" id="signature-err" aria-live="polite"></div>
+        </div>
+        <div class="field">
+          <label for="nextVisit">Next Visit Date</label>
+          <input type="date" id="nextVisit" name="nextVisit" />
+        </div>
+      </div>
+    </fieldset>
+
+    <!-- ============ ACTION BAR ============ -->
+    <div class="actions">
+      <button type="reset"  id="clearBtn"  class="ghost">Clear Form</button>
+      <button type="button" id="emailBtn"  class="ghost">Send as Email</button>
+      <button type="button" id="pdfBtn"    class="ghost">Save as PDF</button>
+      <button type="submit" id="submitBtn" class="primary">Submit Report</button>
+    </div>
+  </form>
+</div>
+
+<script>
+/* =========================================================================
+   Agent Visit Report — client-side logic
+   All data handling happens in the browser so it works on mobile with no
+   backend. A commented fetch() block shows how to POST to a real endpoint.
+   ========================================================================= */
+(function () {
+  "use strict";
+
+  const form   = document.getElementById("visitForm");
+  const banner = document.getElementById("statusBanner");
+
+  /* ---- 1. Build checklist rows from data (keeps HTML DRY) ---- */
+  const terminalItems = [
+    "All terminals are online and available for play",
+    "No terminal faults or error messages observed",
+    "Digital wallet transactions operating normally",
+    "Internet/network connection is stable",
+    "Terminals are clean and presentable"
+  ];
+  const venueItems = [
+    "Gaming area is clean",
+    "Seating is in good condition",
+    "Promotional materials are displayed and current",
+    "Responsible Gaming signage is visible"
+  ];
+
+  function buildChecklist(containerId, items, groupPrefix) {
+    const container = document.getElementById(containerId);
+    items.forEach((text, i) => {
+      const name = groupPrefix + "_" + i;
+      const row = document.createElement("div");
+      row.className = "checklist-row";
+      row.innerHTML =
+        '<span class="item-text" id="' + name + '-lbl">' + text + '</span>' +
+        '<span class="yn" role="radiogroup" aria-labelledby="' + name + '-lbl">' +
+          '<label><input type="radio" name="' + name + '" value="Pass" aria-label="Pass"> ✓</label>' +
+          '<label><input type="radio" name="' + name + '" value="Fail" aria-label="Fail"> ✗</label>' +
+        '</span>' +
+        '<span class="comment">' +
+          '<input type="text" name="' + name + '_comment" ' +
+                 'placeholder="Comments" aria-label="Comments for: ' + text.replace(/"/g, "&quot;") + '">' +
+        '</span>';
+      container.appendChild(row);
+    });
+  }
+  buildChecklist("terminalChecklist", terminalItems, "terminal");
+  buildChecklist("venueChecklist",   venueItems,    "venue");
+
+  /* ---- 2. Action plan repeatable rows ---- */
+  const actionRows = document.getElementById("actionRows");
+  let actionIdx = 0;
+  function addActionRow() {
+    const i = actionIdx++;
+    const row = document.createElement("div");
+    row.className = "action-row";
+    row.innerHTML =
+      '<div><span class="sublabel">Action Required</span>' +
+        '<input type="text" name="action_' + i + '_task" placeholder="Action"></div>' +
+      '<div><span class="sublabel">Owner</span>' +
+        '<input type="text" name="action_' + i + '_owner" placeholder="Owner"></div>' +
+      '<div><span class="sublabel">Due Date</span>' +
+        '<input type="date" name="action_' + i + '_due"></div>' +
+      '<div><span class="sublabel">Status</span>' +
+        '<select name="action_' + i + '_status">' +
+          '<option value="">—</option>' +
+          '<option>Open</option><option>In Progress</option><option>Complete</option>' +
+        '</select></div>';
+    actionRows.appendChild(row);
+  }
+  addActionRow(); addActionRow(); // start with two blank rows
+  document.getElementById("addActionRow").addEventListener("click", addActionRow);
+
+  /* ---- 3. Conditional comment reveals (Yes/No -> textarea) ---- */
+  form.addEventListener("change", function (e) {
+    const el = e.target;
+    if (el.type === "radio" && el.dataset.reveal) {
+      const wrap = document.getElementById(el.dataset.reveal);
+      const revealOn = el.dataset.revealOn || null; // only "Yes"/"No" radios carry this
+      if (revealOn) {
+        wrap.hidden = (el.value !== revealOn);
+      }
+    }
+  });
+  // "Other" opportunity checkbox reveals its text input
+  document.getElementById("oppOther").addEventListener("change", function () {
+    document.getElementById("oppOtherWrap").hidden = !this.checked;
+  });
+
+  /* ---- 4. Validation ---- */
+  const requiredFields = ["date", "salesExec", "agentName", "location", "signature"];
+
+  function showError(id, msg) {
+    const field = document.getElementById(id);
+    const errEl = document.getElementById(id + "-err");
+    if (field) field.setAttribute("aria-invalid", "true");
+    if (errEl) errEl.textContent = msg;
+  }
+  function clearError(id) {
+    const field = document.getElementById(id);
+    const errEl = document.getElementById(id + "-err");
+    if (field) field.removeAttribute("aria-invalid");
+    if (errEl) errEl.textContent = "";
+  }
+
+  function validate() {
+    let firstBad = null;
+    let ok = true;
+
+    requiredFields.forEach(function (id) {
+      const field = document.getElementById(id);
+      if (!field.value.trim()) {
+        showError(id, "This field is required.");
+        ok = false; firstBad = firstBad || field;
+      } else {
+        clearError(id);
+      }
+    });
+
+    // Overall status radio group
+    if (!form.querySelector('input[name="overallStatus"]:checked')) {
+      showError("overallStatus", "Please select an overall status.");
+      ok = false;
+      firstBad = firstBad || form.querySelector('input[name="overallStatus"]');
+    } else {
+      clearError("overallStatus");
+    }
+
+    // Custom rule: Time Out must be after Time In (when both provided)
+    const tIn = document.getElementById("timeIn").value;
+    const tOut = document.getElementById("timeOut").value;
+    if (tIn && tOut && tOut <= tIn) {
+      showError("timeOut", "Time Out must be later than Time In.");
+      ok = false;
+      firstBad = firstBad || document.getElementById("timeOut");
+    } else {
+      clearError("timeOut");
+    }
+
+    if (firstBad) firstBad.focus();
+    return ok;
+  }
+
+  function setBanner(msg, type) {
+    banner.textContent = msg;
+    banner.className = "status-banner show " + type;
+    banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  /* ---- 5. Serialize form to a plain object + readable text ---- */
+  function collectData() {
+    const fd = new FormData(form);
+    const data = {};
+    for (const [key, val] of fd.entries()) {
+      if (data[key] !== undefined) {           // multi-value (checkboxes)
+        data[key] = [].concat(data[key], val);
+      } else {
+        data[key] = val;
+      }
+    }
+    return data;
+  }
+
+  /* Full question text for every field, so the email/PDF reads as
+     "Question: Answer" rather than raw field names. Grouped by the report's
+     sections and rendered in document order. */
+  const REPORT_SCHEMA = [
+    { section: "Visit Details", items: [
+      { name: "date",          q: "Date" },
+      { name: "salesExec",     q: "Sales Executive" },
+      { name: "agentName",     q: "Agent Name" },
+      { name: "location",      q: "Location" },
+      { name: "timeIn",        q: "Time In" },
+      { name: "timeOut",       q: "Time Out" },
+      { name: "overallStatus", q: "Overall Status" }
+    ]},
+    { section: "1. Business Check-In", items: [
+      { name: "businessTrend",           q: "How has business been since the last visit?" },
+      { name: "agentConcerns",           q: "Has the agent raised any concerns?" },
+      { name: "agentConcernsComment",    q: "  Concerns — comments" },
+      { name: "customerFeedback",        q: "Have customers provided any feedback or requests?" },
+      { name: "customerFeedbackComment", q: "  Feedback — comments" }
+    ]},
+    { section: "2. Terminal Status", items: [
+      { name: "terminal_0",         q: "All terminals are online and available for play" },
+      { name: "terminal_0_comment", q: "  Comment" },
+      { name: "terminal_1",         q: "No terminal faults or error messages observed" },
+      { name: "terminal_1_comment", q: "  Comment" },
+      { name: "terminal_2",         q: "Digital wallet transactions operating normally" },
+      { name: "terminal_2_comment", q: "  Comment" },
+      { name: "terminal_3",         q: "Internet/network connection is stable" },
+      { name: "terminal_3_comment", q: "  Comment" },
+      { name: "terminal_4",         q: "Terminals are clean and presentable" },
+      { name: "terminal_4_comment", q: "  Comment" }
+    ]},
+    { section: "3. Venue Presentation", items: [
+      { name: "venue_0",         q: "Gaming area is clean" },
+      { name: "venue_0_comment", q: "  Comment" },
+      { name: "venue_1",         q: "Seating is in good condition" },
+      { name: "venue_1_comment", q: "  Comment" },
+      { name: "venue_2",         q: "Promotional materials are displayed and current" },
+      { name: "venue_2_comment", q: "  Comment" },
+      { name: "venue_3",         q: "Responsible Gaming signage is visible" },
+      { name: "venue_3_comment", q: "  Comment" }
+    ]},
+    { section: "4. Operations", items: [
+      { name: "techIssues",             q: "Have any technical issues occurred this week?" },
+      { name: "techIssuesComment",      q: "  If yes, describe" },
+      { name: "issuesResolved",         q: "Have all previously reported issues been resolved?" },
+      { name: "issuesResolvedComment",  q: "  If no, outstanding issues" },
+      { name: "payoutChallenges",       q: "Any challenges with player registrations, digital wallet top-ups, withdrawals or payouts?" },
+      { name: "payoutChallengesComment",q: "  Comments" }
+    ]},
+    { section: "5. Business Opportunities", items: [
+      { name: "opportunities",        q: "Customer requests this week (tick all that apply)" },
+      { name: "opportunitiesOther",   q: "  Other" },
+      { name: "opportunitiesComment", q: "  Comments" }
+    ]},
+    { section: "6. Agent Update / Visit Notes", items: [
+      { name: "visitNotes", q: "Summary of discussions, feedback, observations, resolutions, challenges, opportunities or follow-up required" }
+    ]},
+    { section: "Sign-Off", items: [
+      { name: "signature", q: "Sales Executive Signature" },
+      { name: "nextVisit", q: "Next Visit Date" }
+    ]}
+  ];
+
+  // Map the terminal/venue Pass/Fail values to the document's ✓ / ✗.
+  function displayValue(name, val) {
+    if (Array.isArray(val)) return val.join(", ");
+    if (/^(terminal|venue)_\d+$/.test(name)) {
+      if (val === "Pass") return "✓";
+      if (val === "Fail") return "✗";
+    }
+    return val;
+  }
+
+  function toReadableText() {
+    const d = collectData();
+    const lines = ["AGENT VISIT REPORT", "=================="];
+
+    REPORT_SCHEMA.forEach(function (group) {
+      const rows = [];
+      group.items.forEach(function (item) {
+        let v = d[item.name];
+        if (v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) return;
+        rows.push(item.q + ": " + displayValue(item.name, v));
+      });
+      if (rows.length) {
+        lines.push("");                 // blank line before each section
+        lines.push("— " + group.section + " —");
+        rows.forEach(function (r) { lines.push(r); });
+      }
+    });
+
+    /* Action Plan is dynamic (action_0_task, action_0_owner, …), so build it
+       separately by scanning for populated rows. */
+    const actionLines = [];
+    let i = 0;
+    while (d["action_" + i + "_task"] !== undefined ||
+           d["action_" + i + "_owner"] !== undefined ||
+           d["action_" + i + "_due"] !== undefined ||
+           d["action_" + i + "_status"] !== undefined) {
+      const task   = d["action_" + i + "_task"]   || "";
+      const owner  = d["action_" + i + "_owner"]  || "";
+      const due    = d["action_" + i + "_due"]    || "";
+      const status = d["action_" + i + "_status"] || "";
+      if (task || owner || due || status) {
+        actionLines.push("Action: " + task +
+          " | Owner: " + owner + " | Due: " + due + " | Status: " + status);
+      }
+      i++;
+    }
+    if (actionLines.length) {
+      lines.push("");
+      lines.push("— 7. Action Plan —");
+      actionLines.forEach(function (a) { lines.push(a); });
+    }
+
+    return lines.join("\n");
+  }
+
+  /* ---- 6. Submit handler (client-side by default) ---- */
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!validate()) {
+      setBanner("Please fix the highlighted fields.", "warn");
+      return;
+    }
+
+    const payload = collectData();
+
+    /* ----- OPTION A: keep it fully client-side (default) ----- */
+    console.log("Report data:", payload);
+    setBanner("Report validated and captured. You can now email or save it as PDF.", "ok");
+
+    /* ----- OPTION B: POST to a real backend (uncomment to use) -----
+    fetch(form.action, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        // CSRF token issued by your server, e.g. rendered into a <meta> tag:
+        "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]')?.content || ""
+      },
+      body: JSON.stringify(payload)
+    })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function () { setBanner("Report submitted successfully.", "ok"); })
+      .catch(function () { setBanner("Submission failed. Please try again.", "warn"); });
+    ------------------------------------------------------------------ */
+  });
+
+  /* ---- 7. Clear form ---- */
+  document.getElementById("clearBtn").addEventListener("click", function () {
+    // Native reset fires; then tidy up conditional UI + errors after the tick
+    setTimeout(function () {
+      document.querySelectorAll(".conditional").forEach(function (c) { c.hidden = true; });
+      document.querySelectorAll("[aria-invalid]").forEach(function (f) { f.removeAttribute("aria-invalid"); });
+      document.querySelectorAll(".error-msg").forEach(function (e2) { e2.textContent = ""; });
+      banner.className = "status-banner";
+    }, 0);
+  });
+
+  /* ---- 8. Send as email (default mail client via mailto:) ---- */
+  document.getElementById("emailBtn").addEventListener("click", function () {
+    if (!validate()) {
+      setBanner("Please fix the highlighted fields before emailing.", "warn");
+      return;
+    }
+    const d = collectData();
+    const subject = "Agent Visit Report — " + (d.agentName || "") + " — " + (d.date || "");
+    const body = toReadableText();
+    // mailto has length limits on some clients; long notes may be truncated.
+    window.location.href = "mailto:?subject=" +
+      encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+  });
+
+  /* ---- 9. Save as PDF (jsPDF, with print fallback) ---- */
+  document.getElementById("pdfBtn").addEventListener("click", function () {
+    if (!validate()) {
+      setBanner("Please fix the highlighted fields before saving.", "warn");
+      return;
+    }
+    const text = toReadableText();
+    const filename = "Agent-Visit-Report-" +
+      (document.getElementById("date").value || "draft") + ".pdf";
+
+    if (window.jspdf && window.jspdf.jsPDF) {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: "pt", format: "a4" });
+      const margin = 40;
+      const maxWidth = doc.internal.pageSize.getWidth() - margin * 2;
+      const pageHeight = doc.internal.pageSize.getHeight();
+      doc.setFont("courier", "normal");
+      doc.setFontSize(10);
+      const lines = doc.splitTextToSize(text, maxWidth);
+      let y = margin;
+      lines.forEach(function (line) {
+        if (y > pageHeight - margin) { doc.addPage(); y = margin; }
+        doc.text(line, margin, y);
+        y += 14;
+      });
+      doc.save(filename);
+      setBanner("PDF generated.", "ok");
+    } else {
+      // Fallback: browser print-to-PDF
+      window.print();
+    }
+  });
+})();
+</script>
+</body>
+</html>
