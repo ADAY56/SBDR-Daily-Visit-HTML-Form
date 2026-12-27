@@ -1555,9 +1555,9 @@ function initAgentForm() {
 
     setBanner(
       gotFix
-        ? "Report validated and captured, with GPS coordinates. You can now email or save it as PDF."
-        : "Report validated and captured — WITHOUT GPS (" + document.getElementById("gpsStatus").value +
-          "). You can still email or save it as PDF.",
+        ? "Report checked, with GPS coordinates. It has NOT been sent or saved yet. Use Send as Email or Save as PDF before closing."
+        : "Report checked, WITHOUT GPS (" + document.getElementById("gpsStatus").value +
+          "). It has NOT been sent or saved yet. Use Send as Email or Save as PDF before closing.",
       gotFix ? "ok" : "warn"
     );
 
