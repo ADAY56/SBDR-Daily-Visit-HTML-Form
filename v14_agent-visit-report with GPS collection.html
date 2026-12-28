@@ -716,6 +716,7 @@
         <div class="field">
           <label for="nextVisit">Next Visit Date</label>
           <input type="date" id="nextVisit" name="nextVisit" />
+          <div class="error-msg" id="nextVisit-err" aria-live="polite"></div>
         </div>
       </div>
 
@@ -1368,6 +1369,16 @@ function initAgentForm() {
       firstBad = firstBad || document.getElementById("timeOut");
     } else {
       clearError("timeOut");
+    }
+
+    var visitDate = document.getElementById("date").value;
+    var nextVisit = document.getElementById("nextVisit").value;
+    if (visitDate && nextVisit && nextVisit < visitDate) {
+      showError("nextVisit", "Next Visit Date cannot be before the visit date.");
+      ok = false;
+      firstBad = firstBad || document.getElementById("nextVisit");
+    } else {
+      clearError("nextVisit");
     }
 
     if (!captureSignature()) {
